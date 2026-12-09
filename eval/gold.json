@@ -1,0 +1,32 @@
+[
+  {
+    "id": "q1",
+    "question": "What TTL does Redis use for caching session metadata?",
+    "expected_answer": "300-second TTL",
+    "expected_section": "Caching & Latency"
+  },
+  {
+    "id": "q2",
+    "question": "What is the rate limit on public API endpoints?",
+    "expected_answer": "60 requests per minute",
+    "expected_section": "Rate Limiting"
+  },
+  {
+    "id": "q3",
+    "question": "How many candidates are retrieved before reranking?",
+    "expected_answer": "top-20 candidates",
+    "expected_section": "Vector Retrieval"
+  },
+  {
+    "id": "q4",
+    "question": "What is the maximum HikariCP connection pool size?",
+    "expected_answer": "15 connections",
+    "expected_section": "Database Connection Pool"
+  },
+  {
+    "id": "q5",
+    "question": "Which encryption algorithm protects user LLM API keys?",
+    "expected_answer": "AES-256-GCM",
+    "expected_section": "Security & Keys"
+  }
+]

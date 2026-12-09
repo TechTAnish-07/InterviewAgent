@@ -183,3 +183,69 @@ pytest
 - **GET `/analytics/users/{userId}`**: Retrieve candidate analytics (top strengths, top weaknesses, mastery levels, averages)
 - **GET `/analytics/users/{userId}/weak-topics`**: Get candidate's top weak topics to adapt future interview sessions
 - **Interactive Swagger Docs**: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+
+---
+
+## 📚 Mini RAG Knowledge Base Service (`app/rag/`)
+
+A production-minded Retrieval-Augmented Generation pipeline built into the FastAPI service (`POST /rag/ingest`, `POST /rag/ingest-file`, `POST /rag/query`, `GET /rag/docs`, `DELETE /rag/docs/{doc_id}`) and exposed publicly in React at `/kb`.
+
+### Architecture
+
+```mermaid
+flowchart LR
+    UI["React /kb UI"] -->|"HTTP + X-Request-ID"| API["FastAPI /rag/*"]
+    API -->|"load + chunk"| Chunker["loader.py + chunker.py"]
+    Chunker -->|"batched embed"| Embedder["embedder.py (LiteLLM)"]
+    Embedder -->|"persist"| Store["LocalVectorStore (JSON + NumPy)"]
+    API -->|"query"| Retriever["retriever.py (Top-k + MMR)"]
+    Retriever -->|"cross-encoder"| Reranker["Jina / Cohere Rerank"]
+    Reranker -->|"top-n snippets"| Generator["generator.py (LiteLLM + Prompt Guard)"]
+    Generator -->|"answer + [n] citations + timings/cost"| UI
+```
+
+### Configuration & Parameters
+
+| Setting | Default | Description |
+|---|---|---|
+| `RAG_CHUNK_SIZE` | `1000` | Target chunk size in `cl100k_base` tokens |
+| `RAG_CHUNK_OVERLAP_PCT` | `0.12` | 12% overlap between adjacent chunks (clamped `[0.0, 0.5]`) |
+| `RAG_EMBEDDING_MODEL` | `gemini/text-embedding-004` | Embedding model via LiteLLM |
+| `RAG_RETRIEVE_K` | `20` | Candidate pool size selected via MMR |
+| `RAG_MMR_LAMBDA` | `0.7` | MMR relevance (`0.7`) vs. diversity (`0.3`) balance |
+| `RAG_RERANK_TOP_N` | `5` | Final snippets passed to the LLM after reranking |
+| `RAG_RERANK_PROVIDER` | `jina` | `jina` (`JINA_API_KEY`) or `cohere` (`COHERE_API_KEY`) |
+| `RAG_MAX_FILE_BYTES` | `5242880` | Max upload size (5 MB) returning `413` if exceeded |
+
+### Providers & Schema / Index Config
+* **Embeddings & Generation:** LiteLLM (`gemini/text-embedding-004`, `gemini/gemini-2.5-flash`, or OpenAI equivalents).
+* **Reranker:** Jina Reranker v2 or Cohere Rerank v3.5 (gracefully falls back to MMR/vector order if no rerank key is set).
+* **Index Storage:** `LocalVectorStore` (`RAG_STORE_PATH=data/rag_store.json`) storing `{ doc_id, text, source, title, section, page, position, embedding }` with atomic `.tmp` writes.
+* **Query Response Schema:** `answer`, `citations[]` (`index`, `doc_id`, `source`, `title`, `section`, `page`, `score`, `snippet`), `timings` (`retrieve_ms`, `rerank_ms`, `llm_ms`, `total_ms`), and `usage` (`prompt_tokens`, `completion_tokens`, `total_tokens`, `estimated_cost_usd`).
+
+### Quick Start
+
+```bash
+cp .env.example .env   # add GEMINI_API_KEY (and optional JINA_API_KEY)
+./venv/bin/uvicorn app.main:app --reload --port 8000
+./venv/bin/pytest -v app/tests/test_rag_*.py
+./venv/bin/python -m eval.run_eval
+```
+
+### Evaluation Results (`eval/run_eval.py`)
+
+| ID | Question | Hit@5 | RR | Cited Contains Answer | Pass |
+|---|---|---|---|---|---|
+| q1 | What TTL does Redis use for caching session metadata? | Yes | 0.50 | Yes | PASS |
+| q2 | What is the rate limit on public API endpoints? | Yes | 1.00 | Yes | PASS |
+| q3 | How many candidates are retrieved before reranking? | Yes | 1.00 | Yes | PASS |
+| q4 | What is the maximum HikariCP connection pool size? | Yes | 1.00 | Yes | PASS |
+| q5 | Which encryption algorithm protects user LLM API keys? | Yes | 0.33 | Yes | PASS |
+
+* **Hit@5:** 5/5 (100%) | **MRR:** 0.77 | **Pass Rate:** 5/5 (100%)
+
+### Remarks (Limits, Trade-offs & Next Steps)
+* **Free-tier limits:** Gemini free tier enforces per-minute RPM/TPM caps; batched `embed_texts()` minimizes ingest requests, and `min_score` gating avoids wasted LLM calls on irrelevant queries.
+* **Trade-offs:** Flat JSON + NumPy cosine scan is zero-infrastructure and fast for <10k chunks, but $O(N)$ per query—at larger scale, swap `LocalVectorStore` for `pgvector` or `Qdrant`.
+* **What I'd do next:** Add hybrid BM25 + dense retrieval, sentence-level splitting for giant paragraphs, and live `--live` eval tracking in CI.
+* **References:** MMR formulation from Carbonell & Goldstein (1998); LiteLLM, Jina/Cohere Rerank, and FastAPI official docs.
