@@ -14,3 +14,6 @@ livekit-plugins-groq>=1.6.9
 livekit-plugins-openai>=1.6.9
 livekit-plugins-fishaudio>=1.6.9
 
+pypdf>=4.0.0
+numpy>=1.26.0
+tiktoken>=0.7.0
