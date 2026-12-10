@@ -7,6 +7,8 @@ class RagIngestRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=200_000)
     source: str = Field(default="inline", max_length=200)
     apiKey: str | None = None
+    embeddingApiKey: str | None = None
+    embeddingModel: str | None = None
 
 
 class RagIngestResponse(BaseModel):
@@ -20,6 +22,8 @@ class RagQueryRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     min_score: float = Field(default=0.25, ge=0.0, le=1.0)
     apiKey: str | None = None
+    embeddingApiKey: str | None = None
+    embeddingModel: str | None = None
     model: str | None = None
 
 

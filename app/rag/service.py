@@ -19,9 +19,16 @@ class RagService:
         text: str,
         source: str = "inline",
         api_key: str | None = None,
+        embedding_model: str | None = None,
     ) -> dict:
         pages = [PageText(page_number=1, text=text.strip(), source=source, title=title)]
-        return await self._index_pages(doc_id=doc_id, title=title, pages=pages, api_key=api_key)
+        return await self._index_pages(
+            doc_id=doc_id,
+            title=title,
+            pages=pages,
+            api_key=api_key,
+            embedding_model=embedding_model,
+        )
 
     async def ingest_file(
         self,
@@ -29,10 +36,17 @@ class RagService:
         file_path: str,
         title: str | None = None,
         api_key: str | None = None,
+        embedding_model: str | None = None,
     ) -> dict:
         pages = load_document(file_path, title=title)
         doc_title = title or (pages[0].title if pages else doc_id)
-        return await self._index_pages(doc_id=doc_id, title=doc_title, pages=pages, api_key=api_key)
+        return await self._index_pages(
+            doc_id=doc_id,
+            title=doc_title,
+            pages=pages,
+            api_key=api_key,
+            embedding_model=embedding_model,
+        )
 
     async def _index_pages(
         self,
@@ -40,11 +54,12 @@ class RagService:
         title: str,
         pages: list[PageText],
         api_key: str | None = None,
+        embedding_model: str | None = None,
     ) -> dict:
         chunks = chunk_pages(pages)
         if not chunks:
             return {"doc_id": doc_id, "title": title, "chunks_indexed": 0}
-        vectors = await embed_texts([c.text for c in chunks], api_key=api_key)
+        vectors = await embed_texts([c.text for c in chunks], api_key=api_key, model=embedding_model)
         count = self.store.add_document(doc_id, chunks, vectors)
         return {"doc_id": doc_id, "title": title, "chunks_indexed": count}
 
@@ -54,13 +69,16 @@ class RagService:
         top_k: int = 5,
         min_score: float = 0.25,
         api_key: str | None = None,
+        embedding_api_key: str | None = None,
+        embedding_model: str | None = None,
         model: str | None = None,
     ) -> dict:
         ret = await retrieve_and_rerank(
             query=question,
             store=self.store,
             top_n=top_k,
-            api_key=api_key,
+            api_key=embedding_api_key or api_key,
+            embedding_model=embedding_model,
         )
         gen = await generate_grounded_answer(
             question=question,

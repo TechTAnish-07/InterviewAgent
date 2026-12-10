@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import tempfile
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from app.rag.embedder import SUPPORTED_EMBEDDING_MODELS
 from app.rag.service import RagService
 from app.schemas.rag_schema import (
     RagDocInfo,
@@ -18,6 +19,11 @@ rag_service = RagService()
 MAX_FILE_BYTES = int(os.getenv("RAG_MAX_FILE_BYTES", str(5 * 1024 * 1024)))
 
 
+@router.get("/embedding-models")
+async def list_embedding_models():
+    return {"models": SUPPORTED_EMBEDDING_MODELS}
+
+
 @router.post("/ingest", response_model=RagIngestResponse)
 async def ingest_document(request: RagIngestRequest):
     try:
@@ -26,7 +32,8 @@ async def ingest_document(request: RagIngestRequest):
             title=request.title,
             text=request.text,
             source=request.source,
-            api_key=request.apiKey,
+            api_key=request.embeddingApiKey or request.apiKey,
+            embedding_model=request.embeddingModel,
         )
         return RagIngestResponse(**res)
     except ValueError as e:
@@ -40,6 +47,8 @@ async def ingest_uploaded_file(
     file: UploadFile = File(...),
     doc_id: str | None = Form(default=None),
     title: str | None = Form(default=None),
+    embedding_api_key: str | None = Form(default=None),
+    embedding_model: str | None = Form(default=None),
 ):
     filename = file.filename or "upload.txt"
     suffix = Path(filename).suffix.lower()
@@ -67,6 +76,8 @@ async def ingest_uploaded_file(
             doc_id=effective_doc_id,
             file_path=str(tmp_path),
             title=effective_title,
+            api_key=embedding_api_key,
+            embedding_model=embedding_model,
         )
         return RagIngestResponse(**res)
     except ValueError as e:
@@ -85,6 +96,8 @@ async def query_knowledge_base(request: RagQueryRequest):
             top_k=request.top_k,
             min_score=request.min_score,
             api_key=request.apiKey,
+            embedding_api_key=request.embeddingApiKey or request.apiKey,
+            embedding_model=request.embeddingModel,
             model=request.model,
         )
         return RagQueryResponse(**res)
