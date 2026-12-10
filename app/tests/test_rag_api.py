@@ -56,3 +56,35 @@ def test_rag_api_ingest_query_list_delete(tmp_path: Path):
         assert empty_res.status_code == 200
         assert "couldn't find this in your material" in empty_res.json()["answer"].lower()
         assert empty_res.json()["citations"] == []
+
+
+def test_rag_retrieve_is_bounded_to_one_document(tmp_path: Path):
+    """The voice interviewer must only see chunks from the knowledge base it was given."""
+    rag_controller.rag_service = RagService(store=LocalVectorStore(tmp_path / "retrieve_store.json"))
+    client = TestClient(app)
+
+    # Both documents are equally similar to the query; only doc_id may separate them.
+    with (
+        patch("app.rag.service.embed_texts", new=AsyncMock(return_value=[[0.9, 0.1]])),
+        patch("app.rag.retriever.embed_query", new=AsyncMock(return_value=[0.9, 0.1])),
+    ):
+        for doc_id, title in (("kb-a", "Doc A"), ("kb-b", "Doc B")):
+            res = client.post(
+                "/rag/ingest",
+                json={"doc_id": doc_id, "title": title, "text": f"# Topic\n{title} explains caching."},
+            )
+            assert res.status_code == 200
+
+        scoped = client.post("/rag/retrieve", json={"query": "caching", "doc_id": "kb-a", "top_k": 5})
+        assert scoped.status_code == 200
+        chunks = scoped.json()["chunks"]
+        assert chunks and all(c["doc_id"] == "kb-a" for c in chunks)
+        assert chunks[0]["text"] and chunks[0]["page"] >= 1
+        assert "retrieve_ms" in scoped.json()["timings"]
+
+        unscoped = client.post("/rag/retrieve", json={"query": "caching", "top_k": 5})
+        assert {c["doc_id"] for c in unscoped.json()["chunks"]} == {"kb-a", "kb-b"}
+
+        missing = client.post("/rag/retrieve", json={"query": "caching", "doc_id": "nope"})
+        assert missing.status_code == 200
+        assert missing.json()["chunks"] == []

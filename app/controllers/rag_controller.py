@@ -10,6 +10,8 @@ from app.schemas.rag_schema import (
     RagIngestResponse,
     RagQueryRequest,
     RagQueryResponse,
+    RagRetrieveRequest,
+    RagRetrieveResponse,
 )
 
 router = APIRouter(prefix="/rag", tags=["RAG"])
@@ -105,6 +107,25 @@ async def query_knowledge_base(request: RagQueryRequest):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Query failed: {e}")
+
+
+@router.post("/retrieve", response_model=RagRetrieveResponse)
+async def retrieve_chunks(request: RagRetrieveRequest):
+    """Retrieve + rerank chunks without generating an answer (used by the voice interviewer)."""
+    try:
+        res = await rag_service.retrieve(
+            query=request.query,
+            top_k=request.top_k,
+            min_score=request.min_score,
+            doc_id=request.doc_id,
+            api_key=request.embeddingApiKey or request.apiKey,
+            embedding_model=request.embeddingModel,
+        )
+        return RagRetrieveResponse(**res)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Retrieve failed: {e}")
 
 
 @router.get("/docs", response_model=list[RagDocInfo])

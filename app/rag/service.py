@@ -100,6 +100,49 @@ class RagService:
             "usage": gen["usage"],
         }
 
+    async def retrieve(
+        self,
+        query: str,
+        top_k: int = 5,
+        min_score: float = 0.0,
+        doc_id: str | None = None,
+        api_key: str | None = None,
+        embedding_model: str | None = None,
+    ) -> dict:
+        """Retrieve + rerank only (no LLM call). Used by the voice interviewer, where speed matters
+        and the agent's own LLM turns the returned chunks into a question or an evaluation."""
+        ret = await retrieve_and_rerank(
+            query=query,
+            store=self.store,
+            top_n=top_k,
+            api_key=api_key,
+            embedding_model=embedding_model,
+            doc_id=doc_id,
+        )
+        chunks = []
+        for hit in ret["after_rerank"]:
+            score = float(hit.get("rerank_score", hit.get("vector_score", 0.0)))
+            if score < min_score:
+                continue
+            chunks.append({
+                "index": len(chunks) + 1,
+                "doc_id": hit["doc_id"],
+                "source": hit["source"],
+                "title": hit["title"],
+                "section": hit["section"],
+                "page": hit["page"],
+                "position": hit.get("position", 0),
+                "score": round(score, 4),
+                "text": hit["text"],
+            })
+        return {
+            "chunks": chunks,
+            "timings": {
+                "retrieve_ms": ret["timings_ms"]["retrieve"],
+                "rerank_ms": ret["timings_ms"]["rerank"],
+            },
+        }
+
     def list_documents(self) -> list[dict]:
         return self.store.list_documents()
 

@@ -64,3 +64,30 @@ class RagDocInfo(BaseModel):
     title: str
     source: str
     chunk_count: int
+
+
+class RagRetrieveRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=2_000)
+    top_k: int = Field(default=5, ge=1, le=20)
+    min_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    doc_id: str | None = Field(default=None, max_length=120)
+    apiKey: str | None = None
+    embeddingApiKey: str | None = None
+    embeddingModel: str | None = None
+
+
+class RagChunk(BaseModel):
+    index: int
+    doc_id: str
+    source: str
+    title: str
+    section: str
+    page: int
+    position: int = 0
+    score: float
+    text: str
+
+
+class RagRetrieveResponse(BaseModel):
+    chunks: list[RagChunk]
+    timings: dict[str, float] = {}

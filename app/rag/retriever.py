@@ -118,6 +118,7 @@ async def retrieve_and_rerank(
     top_n: int | None = None,
     api_key: str | None = None,
     embedding_model: str | None = None,
+    doc_id: str | None = None,
 ) -> dict:
     """Run top-k vector + MMR retrieval, then cross-encoder reranking with stage timings."""
     k_val = k or int(os.getenv("RAG_RETRIEVE_K", "20"))
@@ -126,7 +127,7 @@ async def retrieve_and_rerank(
 
     t0 = time.perf_counter()
     q_vec = await embed_query(query, api_key=api_key, model=embedding_model)
-    raw = store.search_candidates(q_vec, top_k=max(k_val * 2, 20))
+    raw = store.search_candidates(q_vec, top_k=max(k_val * 2, 20), doc_id=doc_id)
     mmr_hits = mmr_select(q_vec, raw, k=k_val, lambda_mult=lam_val)
     retrieve_ms = round((time.perf_counter() - t0) * 1000, 2)
 

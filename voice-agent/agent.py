@@ -110,6 +110,8 @@ from prompts import (
     INAPPROPRIATE_WARNING_INSTRUCTION,
     FINAL_WARNING_INSTRUCTION,
     FEEDBACK_GENERATION_PROMPT,
+    RAG_KB_INSTRUCTION,
+    RAG_STRICT_INSTRUCTION,
     STATIC_OFF_TOPIC_WARNING,
     STATIC_INAPPROPRIATE_WARNING,
     STATIC_FINAL_WARNING,
@@ -121,6 +123,8 @@ from tools import (
     show_coding_question,
     get_current_code,
     run_code_check,
+    retrieve_topic_chunks,
+    get_kb_config,
 )
 
 load_dotenv()
@@ -632,9 +636,21 @@ async def generate_and_save_feedback(
         except Exception as file_err:
             logger.warning("Could not write evaluation JSON to file: %s", file_err)
 
+        # RAG: list the knowledge-base sources the interviewer drew questions from
+        rag_sources = (context.get("ragSources") if context else None) or []
+        if rag_sources:
+            source_lines = []
+            for src in rag_sources:
+                where = f"{src.get('title', 'Untitled')}, {src.get('section', 'General')}"
+                if src.get("page") is not None:
+                    where += f" (page {src['page']})"
+                source_lines.append(f"- {where} (topic: {src.get('topic', 'n/a')})")
+            markdown_feedback = (markdown_feedback or "") + "\n\n## Source material referenced\n" + "\n".join(source_lines)
+
         # Send structured payload to Spring Boot
         feedback_payload = {
             "feedback": markdown_feedback,
+            "sourcesUsed": rag_sources,
             "overallScore": eval_result.overall_score,
             "strongTopics": [t.model_dump() for t in eval_result.strong_topics],
             "weakTopics": [t.model_dump() for t in eval_result.weak_topics],
@@ -797,6 +813,33 @@ class InterviewAgent(Agent):
                 },
             },
         ]
+
+        # RAG: expose the retrieval tool only when the interview has a knowledge base attached.
+        self._kb_config: dict = get_kb_config(context)
+        if self._kb_config["kb_id"]:
+            self._tools_list.append(
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "retrieve_topic_chunks",
+                        "description": retrieve_topic_chunks.info.description,
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "topic": {
+                                    "type": "string",
+                                    "description": "Short topic to look up in the knowledge base, e.g. 'database indexing'.",
+                                }
+                            },
+                            "required": ["topic"],
+                        },
+                    },
+                }
+            )
+            logger.info(
+                "RAG enabled for session %s (kb=%s, strict=%s)",
+                self._session_id, self._kb_config["kb_id"], self._kb_config["strict"],
+            )
 
     def _safe_interrupt(self) -> None:
         """Safely interrupt the current speech session without throwing if uninitialized."""
@@ -1247,14 +1290,23 @@ class InterviewAgent(Agent):
                         self._speak_and_log("I'm sorry, I don't have a previous response to repeat. Could you let me know what you'd like me to clarify?")
                     return
 
-                if func_name in ("get_current_code", "run_code_check"):
+                if func_name in ("get_current_code", "run_code_check", "retrieve_topic_chunks"):
                     try:
                         await handle.wait_for_playout()
                     except Exception:
                         pass
                     logger.info("[TOOL CALL] Model invoked %s for session %s", func_name, self._session_id)
                     tool_result = ""
-                    if func_name == "get_current_code":
+                    if func_name == "retrieve_topic_chunks":
+                        args_raw = tc.get("arguments", "{}")
+                        try:
+                            args = json.loads(args_raw) if isinstance(args_raw, str) else args_raw
+                        except Exception:
+                            args = {}
+                        tool_result = await retrieve_topic_chunks(
+                            topic=args.get("topic", ""), context=self._get_tool_context()
+                        )
+                    elif func_name == "get_current_code":
                         tool_result = await get_current_code(context=self._get_tool_context())
                     elif func_name == "run_code_check":
                         args_raw = tc.get("arguments", "{}")
@@ -1268,7 +1320,14 @@ class InterviewAgent(Agent):
 
                     # If model didn't speak a full evaluation (e.g. emitted only tool calls or minimal filler),
                     # perform follow-up completion with tool output so it speaks its evaluation
-                    if not full_text_container or not full_text_container[0].strip() or len(full_text_container[0].strip()) < 25:
+                    # A knowledge-base lookup always needs a follow-up turn: any filler the model spoke
+                    # before the lookup is not the question itself.
+                    if (
+                        func_name == "retrieve_topic_chunks"
+                        or not full_text_container
+                        or not full_text_container[0].strip()
+                        or len(full_text_container[0].strip()) < 25
+                    ):
                         follow_up_messages = [
                             *full_messages,
                             {
@@ -1562,13 +1621,20 @@ async def entrypoint(ctx: agents.JobContext) -> None:
     # Appending the hardcoded question bank means the LLM always picks from a
     # pre-written, complete question body instead of generating one on the fly.
     # This eliminates the "empty question_text" bug and guarantees well-formed questions.
+    # RAG: when a knowledge base is attached, add retrieval rules. In strict mode the generic
+    # question bank is left out so the interviewer cannot drift outside the uploaded material.
+    kb_config = get_kb_config(context)
+    rag_block = ""
+    if kb_config["kb_id"]:
+        rag_block = RAG_KB_INSTRUCTION + (RAG_STRICT_INSTRUCTION if kb_config["strict"] else "")
     system_prompt = (
         SYSTEM_PROMPT_TEMPLATE.format(
             candidate_name=candidate_name,
             job_role=job_role,
         )
         + extra_context
-        + get_question_bank_prompt()
+        + rag_block
+        + ("" if kb_config["strict"] else get_question_bank_prompt())
     )
 
     # Initialize TTS using LiveKit Cloud Inference / Fish Audio TTS

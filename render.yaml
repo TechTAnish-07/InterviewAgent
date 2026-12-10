@@ -52,6 +52,8 @@ services:
         sync: false
       - key: SPRING_BASE_URL
         sync: false
+      - key: RAG_SERVICE_URL
+        sync: false
       - key: INTERNAL_API_KEY
         sync: false
       - key: MODEL_NAME

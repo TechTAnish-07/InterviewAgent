@@ -80,8 +80,17 @@ class LocalVectorStore:
             for score, rec in scored[:top_k]
         ]
 
-    def search_candidates(self, query_vector: list[float], top_k: int = 20) -> list[dict]:
-        """Return top_k candidates including their embedding vectors for MMR selection."""
+    def search_candidates(
+        self,
+        query_vector: list[float],
+        top_k: int = 20,
+        doc_id: str | None = None,
+    ) -> list[dict]:
+        """Return top_k candidates including their embedding vectors for MMR selection.
+
+        If doc_id is given, only chunks of that document are searched. Why: a mock interview
+        is bounded to ONE knowledge base, so other uploaded documents must never leak in.
+        """
         if not self._records or not query_vector or top_k <= 0:
             return []
         q = np.asarray(query_vector, dtype=np.float32)
@@ -90,6 +99,8 @@ class LocalVectorStore:
             return []
         scored: list[tuple[float, dict]] = []
         for rec in self._records:
+            if doc_id is not None and rec.get("doc_id") != doc_id:
+                continue
             v = np.asarray(rec["embedding"], dtype=np.float32)
             v_norm = np.linalg.norm(v)
             score = float(np.dot(q, v) / (q_norm * v_norm)) if v_norm > 0.0 else 0.0
