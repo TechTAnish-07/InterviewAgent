@@ -31,6 +31,8 @@ async def ingest_document(request: RagIngestRequest):
         return RagIngestResponse(**res)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Ingest failed: {e}")
 
 
 @router.post("/ingest-file", response_model=RagIngestResponse)
@@ -69,6 +71,8 @@ async def ingest_uploaded_file(
         return RagIngestResponse(**res)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Ingest failed: {e}")
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -86,6 +90,8 @@ async def query_knowledge_base(request: RagQueryRequest):
         return RagQueryResponse(**res)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Query failed: {e}")
 
 
 @router.get("/docs", response_model=list[RagDocInfo])
